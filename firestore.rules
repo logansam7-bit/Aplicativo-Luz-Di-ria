@@ -1,0 +1,128 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {uid}
+    // Fields:
+    //   - uid: string (required)
+    //   - displayName: string (optional)
+    //   - email: string (required)
+    //   - photoURL: string (optional)
+    //   - theme: map (optional) { backgroundColor, fontSize, fontFamily, mode }
+    //   - rewards: map (optional) { points, streak, lastReadingDate, totalReadings }
+    //   - notifications: map (optional) { enabled, time }
+    //
+    // Collection: devotionals
+    // Document ID: {date} (YYYY-MM-DD)
+    // Fields:
+    //   - date: string (required)
+    //   - title: string (required)
+    //   - verse: string (optional)
+    //   - reference: string (optional)
+    //   - content: string (required)
+    //   - prayer: string (optional)
+    //   - audioUrl: string (optional)
+    //
+    // ===============================================================
+
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        ((exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
+         (request.auth.token.email == "logansam7@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isValidUser(data) {
+      let allowedFields = ['uid', 'displayName', 'email', 'photoURL', 'readingPlanProgress', 'favorites', 'theme', 'rewards', 'notifications', 'role', 'newsletterSubscribed', 'readingSettings'];
+      return data.keys().hasAll(['uid', 'email']) &&
+             data.keys().hasOnly(allowedFields) &&
+             data.uid is string &&
+             data.email is string &&
+             (!('displayName' in data) || data.displayName is string) &&
+             (!('photoURL' in data) || data.photoURL is string) &&
+             (!('readingPlanProgress' in data) || data.readingPlanProgress is map) &&
+             (!('favorites' in data) || data.favorites is list) &&
+             (!('theme' in data) || data.theme is map) &&
+             (!('readingSettings' in data) || data.readingSettings is map) &&
+             (!('rewards' in data) || data.rewards is map) &&
+             (!('notifications' in data) || data.notifications is map) &&
+             (!('role' in data) || data.role is string) &&
+             (!('newsletterSubscribed' in data) || data.newsletterSubscribed is bool);
+    }
+
+    function isValidNote(data) {
+      let allowedFields = ['content', 'updatedAt'];
+      return data.keys().hasAll(allowedFields) &&
+             data.keys().hasOnly(allowedFields) &&
+             data.content is string &&
+             data.updatedAt is string;
+    }
+
+    function isValidDevotional(data) {
+      let allowedFields = ['date', 'title', 'verse', 'reference', 'content', 'prayer', 'audioUrl'];
+      return data.keys().hasAll(['date', 'title', 'content']) &&
+             data.keys().hasOnly(allowedFields) &&
+             data.date is string &&
+             data.title is string &&
+             data.content is string &&
+             (!('verse' in data) || data.verse is string) &&
+             (!('reference' in data) || data.reference is string) &&
+             (!('prayer' in data) || data.prayer is string) &&
+             (!('audioUrl' in data) || data.audioUrl is string);
+    }
+
+    function isValidLead(data) {
+      let allowedFields = ['email', 'createdAt', 'source'];
+      return data.keys().hasAll(['email', 'createdAt']) &&
+             data.keys().hasOnly(allowedFields) &&
+             data.email is string &&
+             data.email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$") &&
+             data.createdAt is string &&
+             (!('source' in data) || data.source is string);
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data) && 
+                      (!('role' in request.resource.data) || request.resource.data.role == 'user');
+      allow update: if (isOwner(userId) && isValidUser(request.resource.data) && 
+                        request.resource.data.uid == resource.data.uid && 
+                        (!('role' in request.resource.data) || request.resource.data.role == resource.data.role)) || 
+                       isAdmin();
+      
+      match /notes/{date} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidNote(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    match /devotionals/{date} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidDevotional(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /leads/{email} {
+      allow read: if isAdmin();
+      allow create: if isValidLead(request.resource.data);
+    }
+
+    match /test/connection {
+      allow read: if true;
+    }
+  }
+}
